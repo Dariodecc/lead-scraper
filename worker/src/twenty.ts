@@ -9,6 +9,17 @@ export interface CompanyEvidence {
   postcode?: string;
 }
 
+/**
+ * Dati del lead che il workflow Twenty riceve oltre a nome e indirizzo. `attributes` ha la stessa
+ * forma del payload `lead.discovered` (campi fissi + campi custom della lista) e rispetta la
+ * selezione "campi in uscita" (`outbound_fields`) della lista: i campi non selezionati non partono.
+ */
+export interface LeadDetails {
+  googlePlaceId: string;
+  phone: string | null;
+  attributes: Record<string, unknown>;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -142,6 +153,7 @@ export class TwentyClient {
     companyId: string,
     opportunityId: string,
     createCompany: boolean,
+    lead: LeadDetails,
   ) {
     const auth = Buffer.from(`lead-scraper:${webhook.password}`).toString("base64");
     const response = await fetch(webhook.url, {
@@ -157,6 +169,9 @@ export class TwentyClient {
         street: evidence.street ?? "",
         city: evidence.city ?? "",
         postcode: evidence.postcode ?? "",
+        googlePlaceId: lead.googlePlaceId,
+        phone: lead.phone ?? "",
+        attributes: lead.attributes,
       }),
       redirect: "error",
       signal: AbortSignal.timeout(8000),

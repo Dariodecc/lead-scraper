@@ -21,7 +21,13 @@ const webhook = { url: new URL("https://crm.example/webhooks/workflows/workspace
 function fixture(context: TestContext, candidates: Company[] = []) {
   const state: Parameters<typeof deliverCrmRecord>[1] = {
     placeId: "fixture",
-    place: { placeId: googlePlaceId },
+    place: {
+      id: "place-row", placeId: googlePlaceId, phone: "+39 080 1234567", category: "plumber",
+      websiteUrl: "https://officina.example", websiteStatus: "outdated", rating: 4.6, reviewCount: 31,
+      priceLevel: null, businessStatus: "operational", estimatedOpeningWindow: "unknown",
+      estimationConfidence: "low", confirmedOpeningDate: null,
+      list: { outboundFields: ["category", "website_status", "osservazione_sito_ai"] },
+    } as unknown as Parameters<typeof deliverCrmRecord>[1]["place"],
     status: "processing",
     evidence: { ...evidence },
     candidates: null,
@@ -35,6 +41,14 @@ function fixture(context: TestContext, candidates: Company[] = []) {
     updatedAt: new Date(),
   };
   const db = {
+    placeCustomValue: {
+      async findMany() {
+        return [
+          { listAttribute: { key: "osservazione_sito_ai" }, value: "Il vostro sito non usa HTTPS." },
+          { listAttribute: { key: "punteggio_ai" }, value: 82 },
+        ];
+      },
+    },
     crmDelivery: {
       async updateMany({ where, data }: { where: { leaseToken: string }; data: object }) {
         if (state.leaseToken !== where.leaseToken) return { count: 0 };
@@ -56,7 +70,12 @@ function fixture(context: TestContext, candidates: Company[] = []) {
       const body = JSON.parse(String(options.body));
       equal(body.event, "lead.verified");
       equal(body.name, evidence.name);
-      equal(body.phone, undefined);
+      equal(body.phone, "+39 080 1234567");
+      equal(body.googlePlaceId, googlePlaceId);
+      // Solo i campi selezionati in "campi in uscita" partono: punteggio_ai non è selezionato.
+      deepEqual(body.attributes, {
+        category: "plumber", website_status: "outdated", osservazione_sito_ai: "Il vostro sito non usa HTTPS.",
+      });
       equal(body.pointOfContactId, undefined);
       equal(new Headers(options.headers).get("authorization"), "Basic " + Buffer.from("lead-scraper:fixture").toString("base64"));
       posts.push(body.createCompany);

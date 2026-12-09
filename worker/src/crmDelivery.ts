@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { Prisma, type Place, type PrismaClient } from "@prisma/client";
 import {
-  normalizeName, placeRecordId, TwentyClient, TwentyError, verifiedCompany, type CompanyEvidence, type TwentyWebhook,
+  normalizeName, placeRecordId, TwentyClient, TwentyError, verifiedCompany,
+  type CompanyEvidence, type LeadDetails, type TwentyWebhook,
 } from "./twenty";
+import { buildAttributes } from "./webhookPayload";
 import type { WebsiteCheckResult } from "./websiteCheck";
 
 const MAX_ATTEMPTS = 5;
@@ -81,7 +83,11 @@ export async function registerCrmDelivery(db: PrismaClient, place: Place, checke
   ]);
 }
 
-type Delivery = Prisma.CrmDeliveryGetPayload<{ include: { place: { select: { placeId: true } } } }>;
+const deliveryInclude = {
+  place: { include: { list: { select: { outboundFields: true } } } },
+} satisfies Prisma.CrmDeliveryInclude;
+
+type Delivery = Prisma.CrmDeliveryGetPayload<{ include: typeof deliveryInclude }>;
 
 export async function deliverCrmRecord(
   db: PrismaClient, delivery: Delivery, token: string, twenty: TwentyClient, webhook: TwentyWebhook,
@@ -137,7 +143,12 @@ export async function deliverCrmRecord(
     if (!existing) {
       const saved = await update({ companyId, dueAt: new Date(Date.now() + LEASE_MS) });
       if (!saved.count) return;
-      await twenty.triggerLeadWorkflow(webhook, evidence, companyId, opportunityId, createCompany);
+      const lead: LeadDetails = {
+        googlePlaceId,
+        phone: delivery.place.phone,
+        attributes: await buildAttributes(db, delivery.place, (delivery.place.list.outboundFields as string[] | null) ?? null),
+      };
+      await twenty.triggerLeadWorkflow(webhook, evidence, companyId, opportunityId, createCompany, lead);
       let opportunity = await twenty.opportunity(opportunityId);
       for (let second = 0; !opportunity && second < 8; second++) {
         await delay(1000);
@@ -192,7 +203,7 @@ export function startCrmDeliveryWorker(db: PrismaClient) {
     if (!claim.count) return;
     const delivery = await db.crmDelivery.findUnique({
       where: { placeId: next.placeId },
-      include: { place: { select: { placeId: true } } },
+      include: deliveryInclude,
     });
     if (delivery?.leaseToken === token) await deliverCrmRecord(db, delivery, token, client, webhook);
   }
