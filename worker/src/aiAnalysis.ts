@@ -16,6 +16,9 @@ export const AI_EXCLUDE_ATTR_KEY = "escludi_pipeline_ai"; // boolean
 export const AI_EXCLUDE_REASON_ATTR_KEY = "motivo_esclusione_ai"; // testo, vuoto se non escluso
 export const AI_INCLUDE_REASON_ATTR_KEY = "motivo_pipeline_ai"; // testo, vuoto se escluso — perché merita di entrare in pipeline
 export const AI_SITE_AGE_ATTR_KEY = "sito_online_dal_ai"; // anno (numero), da Wayback Machine — dato reale, non stimato dall'AI
+// Una frase gentile e verificabile sul sito, pensata per essere DETTA al titolare (agente vocale/WhatsApp).
+// A differenza di analisi_ai, che contiene giudizi interni sul lead e non va mai letta al contatto.
+export const AI_SITE_NOTE_ATTR_KEY = "osservazione_sito_ai";
 
 // gpt-4o-mini occasionalmente doppio-codifica caratteri accentati nelle stringhe JSON (scrive la
 // sequenza di byte UTF-8 di una lettera accentata come se ciascun byte fosse un codepoint Latin-1
@@ -70,6 +73,7 @@ interface AiAnalysisResult {
   motivoEsclusione: string | null;
   motivoPipeline: string | null;
   descrizione: string;
+  osservazioneSito: string | null; // frase da dire al titolare, null se non c'è un'osservazione certa
   statoSito: StatoSito | null;
   // true quando l'AI aveva proposto l'esclusione per "attività non operativa" ma il campo
   // businessStatus reale di Google la contraddice — l'esclusione è stata annullata (§callOpenAi).
@@ -111,8 +115,10 @@ Se NON escludi il lead, spiega sempre in motivo_pipeline (1-2 frasi) perché mer
 
 Se un dato manca, non inventarlo: tratta l'assenza come segnale (es. sito assente) e scrivilo nelle note. Se il sito non è raggiungibile (codice HTTP assente/errore), trattalo come sito abbandonato o assente secondo la gravità, e scrivilo nelle note — è una stima da un fallimento di accesso, non un'analisi completa del contenuto.
 
+OSSERVAZIONE SUL SITO (osservazione_sito): una sola frase di massimo 20 parole, in italiano, rivolta al titolare con il "voi", gentile e verificabile, su un punto concreto del sito che si può migliorare. Usa SOLO ciò che emerge dai segnali tecnici reali (per esempio sito senza HTTPS, irraggiungibile, che porta a un altro dominio) o da ciò che vedi davvero nello screenshot, se presente. Niente giudizi ("brutto", "vecchio", "scadente"), niente ipotesi su grafica, velocità o mobile se non le hai verificate. Se il sito è assente scrivi "cercandovi online non abbiamo trovato un vostro sito". Se non hai un'osservazione certa, usa null. Questa frase verrà letta al titolare: non deve contenere punteggi né giudizi sull'attività come lead.
+
 Rispondi SOLO con un oggetto JSON valido, nessun testo prima o dopo, con questa struttura esatta:
-{"punteggio": 0, "escludi_da_pipeline": false, "motivo_esclusione": null, "motivo_pipeline": "...", "descrizione": "2-4 frasi in italiano su chi è l'attività, che presenza digitale ha, perché è o non è un buon lead", "analisi_sito": {"stato_sito": "assente|datato|base|performante", "note": "..."}, "segnali_dimensione": {"tipo_attivita": "micro_impresa|pmi|struttura_locale_piu_grande|catena_franchising|multinazionale|sconosciuto", "note": "..."}, "segnali_vitalita": {"stato": "attiva_consolidata|attiva_nuova_apertura|attiva_dati_scarsi|segnali_di_calo|non_operativa", "note": "..."}, "punteggio_componenti": {"opportunita_sito": 0, "idoneita_dimensionale": 0, "vitalita": 0}, "motivazione_punteggio": ["punto 1 breve", "punto 2 breve"]}`;
+{"punteggio": 0, "escludi_da_pipeline": false, "motivo_esclusione": null, "motivo_pipeline": "...", "descrizione": "2-4 frasi in italiano su chi è l'attività, che presenza digitale ha, perché è o non è un buon lead", "osservazione_sito": "una frase gentile e verificabile, oppure null", "analisi_sito": {"stato_sito": "assente|datato|base|performante", "note": "..."}, "segnali_dimensione": {"tipo_attivita": "micro_impresa|pmi|struttura_locale_piu_grande|catena_franchising|multinazionale|sconosciuto", "note": "..."}, "segnali_vitalita": {"stato": "attiva_consolidata|attiva_nuova_apertura|attiva_dati_scarsi|segnali_di_calo|non_operativa", "note": "..."}, "punteggio_componenti": {"opportunita_sito": 0, "idoneita_dimensionale": 0, "vitalita": 0}, "motivazione_punteggio": ["punto 1 breve", "punto 2 breve"]}`;
 
 async function callOpenAi(params: {
   businessName: string;
@@ -187,7 +193,7 @@ ${params.visionEnabled && wc?.screenshotBase64 ? "In allegato a questo messaggio
         messages: [{ role: "user", content: messageContent }],
         response_format: { type: "json_object" },
         temperature: 0.3,
-        max_tokens: 600,
+        max_tokens: 750, // era 600: il campo osservazione_sito allunga il JSON
       }),
       signal: AbortSignal.timeout(30_000),
     });
@@ -210,6 +216,7 @@ ${params.visionEnabled && wc?.screenshotBase64 ? "In allegato a questo messaggio
         motivo_esclusione?: string | null;
         motivo_pipeline?: string | null;
         descrizione?: string;
+        osservazione_sito?: string | null;
         analisi_sito?: { stato_sito?: string };
         [key: string]: unknown;
       },
@@ -293,6 +300,7 @@ ${params.visionEnabled && wc?.screenshotBase64 ? "In allegato a questo messaggio
             ? parsed.motivo_pipeline
             : null,
         descrizione: parsed.descrizione.slice(0, 800),
+        osservazioneSito: cleanSiteNote(parsed.osservazione_sito, statoSito),
         statoSito,
         esclusioneContraddettaDaGoogle: chiusuraContraddettaDaGoogle,
         diagnostica: {
@@ -307,6 +315,20 @@ ${params.visionEnabled && wc?.screenshotBase64 ? "In allegato a questo messaggio
   } catch (err) {
     return { ok: false, error: `Errore chiamata OpenAI: ${String(err)}` };
   }
+}
+
+const SITE_NOTE_ABSENT = "cercandovi online non abbiamo trovato un vostro sito";
+// Parole di giudizio che non vanno mai dette a un titolare: se l'AI le usa, scartiamo la frase
+// (meglio nessuna osservazione che una frase che offende).
+const SITE_NOTE_BANNED = /brutt|vecchi|scadent|orribil|penos|obsolet|fatto male|amatorial|punteggio|lead\b/i;
+
+/** Rende sicura la frase da dire al titolare: sito assente → frase fissa, giudizi → scartata. */
+export function cleanSiteNote(raw: unknown, statoSito: StatoSito | null): string | null {
+  if (statoSito === "assente") return SITE_NOTE_ABSENT; // dato certo, senza passare dall'AI
+  if (typeof raw !== "string") return null;
+  const text = raw.trim().replace(/\s+/g, " ");
+  if (!text || text.toLowerCase() === "null" || text.length > 200 || SITE_NOTE_BANNED.test(text)) return null;
+  return text;
 }
 
 // assente/datato→segnale negativo per il sito, base→ancora un'opportunità ma non "rotto",
@@ -331,6 +353,7 @@ export async function ensureAiAttributes(
     { key: AI_EXCLUDE_REASON_ATTR_KEY, name: "Motivo esclusione", type: "text", position: 104 },
     { key: AI_INCLUDE_REASON_ATTR_KEY, name: "Motivo pipeline", type: "text", position: 105 },
     { key: AI_SITE_AGE_ATTR_KEY, name: "Sito online dal", type: "number", position: 106 },
+    { key: AI_SITE_NOTE_ATTR_KEY, name: "Osservazione sito", type: "text", position: 107 },
   ];
 
   const attrs = await Promise.all(
@@ -422,6 +445,11 @@ export async function runAiAnalysisForPlace(
         value: result.motivoPipeline ?? "",
       },
       update: { value: result.motivoPipeline ?? "" },
+    }),
+    db.placeCustomValue.upsert({
+      where: { listAttributeId_placeId: { listAttributeId: attrs[AI_SITE_NOTE_ATTR_KEY], placeId: place.id } },
+      create: { listAttributeId: attrs[AI_SITE_NOTE_ATTR_KEY], placeId: place.id, value: result.osservazioneSito ?? "" },
+      update: { value: result.osservazioneSito ?? "" },
     }),
     ...(firstSeenYear != null
       ? [
