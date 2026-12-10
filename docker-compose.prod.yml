@@ -12,7 +12,8 @@
 #
 # Var d'ambiente attese (iniettate come "environment" del progetto Hostinger, non da un file .env
 # caricato — stesso meccanismo usato da n8n-rito per ${TZ}):
-#   POSTGRES_PASSWORD, GOOGLE_MAPS_API_KEY, ENCRYPTION_KEY
+#   POSTGRES_PASSWORD, GOOGLE_MAPS_API_KEY, ENCRYPTION_KEY, APP_USERNAME, APP_PASSWORD
+# Senza APP_USERNAME e APP_PASSWORD l'app web risponde 503 a tutto (src/proxy.ts).
 
 services:
   web:
@@ -26,6 +27,8 @@ services:
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       TWENTY_REVIEW_TOKEN: ${TWENTY_REVIEW_TOKEN:-}
+      APP_USERNAME: ${APP_USERNAME:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
     depends_on:
       - postgres
       - redis

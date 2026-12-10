@@ -20,6 +20,18 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Accesso all'app
+
+Pagine e API chiedono utente e password (Basic Auth, `src/proxy.ts`). Impostare
+`APP_USERNAME` (senza `:`) e `APP_PASSWORD` nell'ambiente del container web, con una
+password lunga e casuale. In produzione, se mancano, l'app risponde 503; con
+`npm run dev` e senza variabili non chiede nulla.
+
+Fa eccezione `/api/places/:id/crm`, che resta protetta da `TWENTY_REVIEW_TOKEN`.
+Chi chiama le altre API da script deve inviare le stesse credenziali.
+
+Per i test dell'accesso, usare `npm test`.
+
 ## Consegna al CRM MDNT
 
 Il worker usa `TWENTY_BASE_URL` e `TWENTY_API_KEY`. Impostare
