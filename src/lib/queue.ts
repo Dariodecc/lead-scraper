@@ -15,16 +15,21 @@ export interface SearchRunJobData {
 
 export interface WebhookDeliveryJobData {
   placeId: string;
+  batchId?: string;
 }
 
 export async function enqueueSearchRun(searchRunId: string) {
   await searchRunQueue.add("run", { searchRunId } satisfies SearchRunJobData);
 }
 
-export async function enqueueWebhookDelivery(placeId: string) {
-  await webhookDeliveryQueue.add(
-    "deliver",
-    { placeId } satisfies WebhookDeliveryJobData,
-    { attempts: 5, backoff: { type: "exponential", delay: 5000 } },
+const DELIVERY_OPTIONS = { attempts: 5, backoff: { type: "exponential", delay: 5000 } };
+
+export async function enqueueWebhookDeliveries(placeIds: string[], batchId?: string) {
+  await webhookDeliveryQueue.addBulk(
+    placeIds.map((placeId) => ({
+      name: "deliver",
+      data: { placeId, batchId } satisfies WebhookDeliveryJobData,
+      opts: DELIVERY_OPTIONS,
+    })),
   );
 }

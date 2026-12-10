@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { FAILED_DELIVERY_WHERE } from "@/lib/retryPolicy";
 
 export async function GET() {
   const lists = await db.list.findMany({
@@ -18,11 +19,15 @@ export async function GET() {
         db.place.count({ where: { listId: l.id, deliveryStatus: "failed" } }),
         db.place.count({ where: { listId: l.id, deliveryStatus: "excluded" } }),
       ]);
+      // Include le consegne CRM fallite, che non compaiono in failedCount.
+      const retryableCount = await db.place.count({ where: { AND: [FAILED_DELIVERY_WHERE, { listId: l.id }] } });
       return {
+        retryableCount,
         id: l.id,
         name: l.name,
         searchNames: l.searches.map((s) => s.title).join(", ") || "Nessuna ricerca collegata",
         total: l._count.places,
+        hasWebhook: !!l.outboundWebhookUrl,
         newCount,
         deliveredCount,
         failedCount,

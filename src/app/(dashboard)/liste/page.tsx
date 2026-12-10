@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowDown,
+  ArrowsClockwise,
   ArrowUp,
   CaretUpDown,
   Check,
@@ -20,6 +21,7 @@ import type { DeliveryRules } from "@/lib/deliveryRules";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/drawer";
+import { Input, Select } from "@/components/ui/field";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Pagination } from "@/components/ui/pagination";
 import { Segmented } from "@/components/ui/segmented";
@@ -29,6 +31,7 @@ import { DeliveryBadge } from "@/components/status-badges";
 import { useConfirm } from "@/components/ui/confirm";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { useDebounced } from "@/lib/useDebounced";
 
 interface ListOverview {
   id: string;
@@ -38,6 +41,7 @@ interface ListOverview {
   newCount: number;
   deliveredCount: number;
   failedCount: number;
+  retryableCount: number;
   excludedCount: number;
 }
 
@@ -50,8 +54,7 @@ interface ListDetail {
   deliveryRules: DeliveryRules | null;
   excludeChainsThreshold: number | null;
   aiAnalysisEnabled: boolean;
-  aiPromptMd: string | null;
-  aiVisionEnabled: boolean;
+  aiAgentId: string | null;
   outboundWebhookUrl: string | null;
   hasOutboundWebhookSecret: boolean;
   outboundFields: string[] | null;
@@ -68,6 +71,8 @@ interface PlaceRow {
 }
 
 type StatusFilter = "all" | "pending" | "delivered" | "failed" | "excluded";
+
+const NO_FILTERS = { q: "", websiteStatus: "", minScore: "", hasPhone: "" };
 
 export default function ListePage() {
   const confirm = useConfirm();
@@ -87,6 +92,8 @@ export default function ListePage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const appliedFilters = useDebounced(filters, 300);
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -101,6 +108,7 @@ export default function ListePage() {
   const loadDetail = useCallback(
     async (id: string, p = 1, status = "all") => {
       const params = new URLSearchParams({ page: String(p), pageSize: "25", deliveryStatus: status });
+      for (const [key, value] of Object.entries(appliedFilters)) if (value) params.set(key, value);
       if (sortBy) {
         params.set("sortBy", sortBy);
         params.set("sortDir", sortDir);
@@ -120,8 +128,7 @@ export default function ListePage() {
         deliveryRules: detailData.list.deliveryRules ?? null,
         excludeChainsThreshold: detailData.list.excludeChainsThreshold ?? null,
         aiAnalysisEnabled: !!detailData.list.aiAnalysisEnabled,
-        aiPromptMd: detailData.list.aiPromptMd ?? null,
-        aiVisionEnabled: !!detailData.list.aiVisionEnabled,
+        aiAgentId: detailData.list.aiAgentId ?? null,
         outboundWebhookUrl: detailData.list.outboundWebhookUrl ?? null,
         hasOutboundWebhookSecret: !!detailData.list.hasOutboundWebhookSecret,
         outboundFields: detailData.list.outboundFields ?? null,
@@ -133,7 +140,7 @@ export default function ListePage() {
       setTotal(placesData.total ?? 0);
       setSelectedRows(new Set());
     },
-    [sortBy, sortDir],
+    [sortBy, sortDir, appliedFilters],
   );
 
   useEffect(() => {
@@ -153,6 +160,7 @@ export default function ListePage() {
     setSelectedId(id);
     setPage(1);
     setStatusFilter("all");
+    setFilters(NO_FILTERS);
     setAttrsOpen(false);
   }
 
@@ -214,6 +222,39 @@ export default function ListePage() {
     } else {
       setSortBy(null);
     }
+  }
+
+  function changeFilter(key: keyof typeof NO_FILTERS, value: string) {
+    setPage(1);
+    setFilters((f) => ({ ...f, [key]: value }));
+  }
+
+  async function redeliver(body: { listId?: string; placeIds?: string[] }, title: string) {
+    const ok = await confirm({
+      title,
+      description: body.placeIds
+        ? "Vengono inviati di nuovo anche quelli già consegnati o esclusi. L'avanzamento si segue nei Logs."
+        : "Verranno rimessi in coda per l'invio. L'avanzamento si segue nei Logs.",
+      confirmLabel: "Reinvia",
+    });
+    if (!ok) return;
+    const res = await fetch("/api/places/redeliver-bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast({ title: "Reinvio non riuscito", description: data.error, tone: "danger" });
+      return;
+    }
+    toast(
+      data.count
+        ? { title: `${data.count} risultati rimessi in coda`, tone: "success" }
+        : { title: "Niente da reinviare", description: "Serve un webhook configurato sulla lista.", tone: "danger" },
+    );
+    loadOverview();
+    if (detail) loadDetail(detail.id, page, statusFilter);
   }
 
   async function deletePlace(p: PlaceRow) {
@@ -343,11 +384,70 @@ export default function ListePage() {
               <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>
                 Deseleziona
               </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => redeliver({ placeIds: [...selectedRows] }, `Reinviare ${selectedRows.size} risultati?`)}
+              >
+                <ArrowsClockwise aria-hidden />
+                Reinvia
+              </Button>
               <Button size="sm" variant="destructive" onClick={deleteSelected}>
                 <Trash aria-hidden />
                 Elimina
               </Button>
             </div>
+          )}
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            aria-label="Cerca per nome, indirizzo o telefono"
+            placeholder="Nome, indirizzo, telefono…"
+            className="w-64"
+            value={filters.q}
+            onChange={(e) => changeFilter("q", e.target.value)}
+          />
+          <Select
+            aria-label="Stato del sito"
+            className="w-44"
+            value={filters.websiteStatus}
+            onChange={(e) => changeFilter("websiteStatus", e.target.value)}
+          >
+            <option value="">Sito: tutti</option>
+            <option value="none">Senza sito</option>
+            <option value="outdated">Sito datato</option>
+            <option value="ok">Sito ok</option>
+          </Select>
+          <Select
+            aria-label="Punteggio AI minimo"
+            className="w-44"
+            value={filters.minScore}
+            onChange={(e) => changeFilter("minScore", e.target.value)}
+          >
+            <option value="">Punteggio: tutti</option>
+            <option value="40">Da 40 in su</option>
+            <option value="70">Da 70 in su</option>
+          </Select>
+          <Select
+            aria-label="Telefono"
+            className="w-44"
+            value={filters.hasPhone}
+            onChange={(e) => changeFilter("hasPhone", e.target.value)}
+          >
+            <option value="">Telefono: tutti</option>
+            <option value="1">Solo con telefono</option>
+          </Select>
+          {(overview?.retryableCount ?? 0) > 0 && (
+            <Button
+              variant="outline"
+              className="ml-auto"
+              onClick={() => redeliver({ listId: detail.id }, "Reinviare tutti i falliti di questa lista?")}
+            >
+              <ArrowsClockwise aria-hidden />
+              Reinvia i falliti
+            </Button>
           )}
         </div>
 
@@ -357,13 +457,22 @@ export default function ListePage() {
               icon={ListBullets}
               title="Nessun risultato"
               description={
-                statusFilter === "all"
+                Object.values(filters).some(Boolean)
+                  ? "Nessun risultato con questi filtri."
+                  : statusFilter === "all"
                   ? "Questa lista non contiene ancora risultati. Compariranno dopo la prima esecuzione di una ricerca collegata."
                   : "Nessun risultato con questo stato di consegna."
               }
               action={
-                statusFilter !== "all" ? (
-                  <Button variant="outline" size="sm" onClick={() => setStatusFilter("all")}>
+                statusFilter !== "all" || Object.values(filters).some(Boolean) ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setStatusFilter("all");
+                      setFilters(NO_FILTERS);
+                    }}
+                  >
                     Mostra tutti
                   </Button>
                 ) : undefined
@@ -477,9 +586,7 @@ export default function ListePage() {
             visibleFields={detail.visibleFields}
             deliveryRules={detail.deliveryRules}
             excludeChainsThreshold={detail.excludeChainsThreshold}
-            aiAnalysisEnabled={detail.aiAnalysisEnabled}
-            aiPromptMd={detail.aiPromptMd}
-            aiVisionEnabled={detail.aiVisionEnabled}
+            aiAgent={detail.aiAnalysisEnabled ? (detail.aiAgentId ?? "default") : "none"}
             outboundWebhookUrl={detail.outboundWebhookUrl}
             hasOutboundWebhookSecret={detail.hasOutboundWebhookSecret}
             outboundFields={detail.outboundFields}

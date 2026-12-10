@@ -11,6 +11,7 @@ import {
   MagnifyingGlass,
   MapTrifold,
   Pulse,
+  Robot,
   SquaresFour,
   type Icon,
 } from "@phosphor-icons/react";
@@ -29,6 +30,7 @@ const MAIN_NAV: NavItem[] = [
   { href: "/ricerche", label: "Ricerche", icon: MagnifyingGlass },
   { href: "/mappa", label: "Mappa", icon: MapTrifold },
   { href: "/liste", label: "Liste", icon: ListBullets },
+  { href: "/ai-agent", label: "AI Agent", icon: Robot },
   { href: "/logs", label: "Logs", icon: Pulse },
 ];
 

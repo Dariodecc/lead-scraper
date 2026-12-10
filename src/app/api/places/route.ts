@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
@@ -35,5 +36,14 @@ export async function DELETE(req: Request) {
   if (ids.length === 0) return NextResponse.json({ error: "ids richiesto" }, { status: 400 });
 
   const result = await db.place.deleteMany({ where: { id: { in: ids } } });
+  await db.log.create({
+    data: {
+      level: "info",
+      category: "system",
+      message: `Eliminazione di massa: ${result.count} risultati rimossi`,
+      batchId: randomUUID(),
+      payload: { total: result.count, ids },
+    },
+  });
   return NextResponse.json({ deleted: result.count });
 }

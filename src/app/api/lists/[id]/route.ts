@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { encryptSecret, isSecretSet } from "@/lib/crypto";
+import { agentChoiceData } from "@/lib/agents";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -33,9 +34,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (body.excludeChainsThreshold !== undefined) {
     data.excludeChainsThreshold = body.excludeChainsThreshold === null ? null : Number(body.excludeChainsThreshold);
   }
-  if (typeof body.aiAnalysisEnabled === "boolean") data.aiAnalysisEnabled = body.aiAnalysisEnabled;
-  if (body.aiPromptMd !== undefined) data.aiPromptMd = body.aiPromptMd || null;
-  if (typeof body.aiVisionEnabled === "boolean") data.aiVisionEnabled = body.aiVisionEnabled;
+  if (typeof body.aiAgent === "string") Object.assign(data, agentChoiceData(body.aiAgent));
 
   // Webhook in uscita — solo a livello di Lista.
   if (body.outboundWebhookUrl !== undefined) data.outboundWebhookUrl = body.outboundWebhookUrl || null;

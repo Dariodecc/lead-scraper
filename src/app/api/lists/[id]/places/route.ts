@@ -63,11 +63,22 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     where.deliveryStatus = deliveryStatus as Prisma.PlaceWhereInput["deliveryStatus"];
   }
 
+  const q = url.searchParams.get("q")?.trim();
+  if (q) {
+    where.OR = ["businessName", "address", "phone"].map((field) => ({
+      [field]: { contains: q, mode: "insensitive" },
+    }));
+  }
+  const websiteStatus = url.searchParams.get("websiteStatus");
+  if (websiteStatus) where.websiteStatus = websiteStatus as Prisma.PlaceWhereInput["websiteStatus"];
+  if (url.searchParams.get("hasPhone") === "1") where.phone = { not: null };
+  const minScore = Number(url.searchParams.get("minScore")) || 0;
+
   // Lista intera (non paginata a livello di query): un lead-gen interno resta su volumi di
   // centinaia/poche migliaia di righe per lista, non milioni — ordinare in JS su un campo
   // personalizzato (JSON in una tabella collegata, che Prisma non sa ordinare via ORM) è più
   // semplice e robusto di una query SQL grezza, a questo scale.
-  const allPlaces = await db.place.findMany({
+  let allPlaces = await db.place.findMany({
     where,
     include: { customValues: true, crmDelivery: { select: { status: true } } },
     orderBy: { createdAt: "desc" },
@@ -82,6 +93,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const v = cv.value as unknown;
     if (typeof v === "number" || typeof v === "boolean") return Number(v);
     return String(v);
+  }
+
+  // Il punteggio AI è un campo personalizzato (JSON): si filtra qui, come l'ordinamento.
+  if (minScore) {
+    const score = attrByKey.get("punteggio_ai");
+    allPlaces = score ? allPlaces.filter((p) => Number(customSortValue(p, score.id) ?? -1) >= minScore) : [];
   }
 
   if (sortBy) {

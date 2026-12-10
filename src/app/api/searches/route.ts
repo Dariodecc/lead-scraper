@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { computeNextRunAt } from "@/lib/scheduling";
 import { placeTypeLabel } from "@/lib/placeTypes";
+import { createQuickList } from "@/lib/quickList";
+import { enqueueSearchRun } from "@/lib/queue";
 
 export async function GET() {
   const searches = await db.search.findMany({
@@ -35,7 +37,12 @@ export async function POST(req: Request) {
     // once, o campi giorno mancanti per weekly/monthly — resta null, verrà validato all'attivazione.
   }
 
-  const search = await db.search.create({
+  // Creazione rapida: ricerca e lista nascono insieme (o nessuna delle due).
+  const search = await db.$transaction(async (tx) => {
+    const listId = body.newList
+      ? (await createQuickList(tx, body.title, body.newList)).id
+      : body.listId || null;
+    return tx.search.create({
     data: {
       title: body.title,
       areaPlaceId: body.areaPlaceId,
@@ -50,10 +57,17 @@ export async function POST(req: Request) {
       scheduleDayOfMonth: body.scheduleDayOfMonth ?? null,
       scheduleTime: time,
       nextRunAt,
-      listId: body.listId || null,
-      status: "draft",
+      listId,
+      status: body.run && listId ? "active" : "draft",
     },
   });
+  });
+
+  // Le ricorrenti partono alla loro ora; "run" lancia comunque subito la prima scansione.
+  if (body.run && search.listId) {
+    const run = await db.searchRun.create({ data: { searchId: search.id, isTest: false, status: "running" } });
+    await enqueueSearchRun(run.id);
+  }
 
   return NextResponse.json({ search }, { status: 201 });
 }

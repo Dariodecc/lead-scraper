@@ -3,8 +3,9 @@ import { PrismaClient } from "@prisma/client";
 import { decryptSecret } from "../lib/crypto";
 import { buildAttributes } from "../webhookPayload";
 import { makeLogger } from "../log";
+import { sendWebhook } from "../sendWebhook";
 import { checkWebsiteStatus } from "../websiteCheck";
-import { runAiAnalysisForPlace, AI_ANALYSIS_ATTR_KEY, AI_SCORE_ATTR_KEY } from "../aiAnalysis";
+import { runAiAnalysisForPlace, resolveAiConfig, AI_ANALYSIS_ATTR_KEY, AI_SCORE_ATTR_KEY } from "../aiAnalysis";
 import { forwardsToCrm, qualifiesForCrm, registerCrmDelivery } from "../crmDelivery";
 import { evaluateDeliveryRules, type DeliveryRules } from "../deliveryRules";
 
@@ -13,12 +14,14 @@ const log = makeLogger(db);
 
 interface WebhookDeliveryJobData {
   placeId: string;
+  batchId?: string; // presente nei reinvii di massa
 }
 
 export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
   const place = await db.place.findUnique({ where: { id: job.data.placeId }, include: { list: true } });
   if (!place || place.previewOnly) return;
   const list = place.list;
+  const { batchId } = job.data;
   let websiteCheck: Awaited<ReturnType<typeof checkWebsiteStatus>> | null = null;
 
   // Gate analisi→consegna: se questo job arriva da un "Riprova adesso" dopo un fallimento AI
@@ -37,11 +40,12 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
     ]);
     if (!analysisValue || !scoreValue) {
       websiteCheck = place.websiteUrl
-        ? await checkWebsiteStatus(place.websiteUrl, list.aiVisionEnabled)
+        ? await checkWebsiteStatus(place.websiteUrl, (await resolveAiConfig(db, list)).visionEnabled)
         : null;
       const aiResult = await runAiAnalysisForPlace(db, place, list, { websiteCheck });
       if (!aiResult.success) {
         await db.place.update({ where: { id: place.id }, data: { deliveryStatus: "failed" } });
+        await log("error", "webhook_delivery", "Consegna fermata: analisi AI fallita", { placeId: place.id, batchId });
         return;
       }
       if (aiResult.excludeFromPipeline) {
@@ -53,7 +57,7 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
           "info",
           "webhook_delivery",
           `Escluso dall'invio (esclusa dall'analisi AI${aiResult.excludeReason ? `: ${aiResult.excludeReason}` : ""})`,
-          { placeId: place.id },
+          { placeId: place.id, batchId },
         );
         return;
       }
@@ -72,8 +76,15 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
         }
       }
     } catch {
-      await log("error", "system", "Registrazione della consegna CRM fallita.", { placeId: place.id });
+      await log("error", "system", "Registrazione della consegna CRM fallita.", { placeId: place.id, batchId });
       throw new Error("Registrazione della consegna CRM fallita.");
+    }
+    // Chiude il conto dell'operazione di massa: qui non parte nessun webhook.
+    if (batchId) {
+      await log("warning", "webhook_delivery", "Gestito dal flusso CRM: nessun invio diretto", {
+        placeId: place.id,
+        batchId,
+      });
     }
     return;
   }
@@ -82,6 +93,7 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
   if (!url) {
     await log("warning", "webhook_delivery", "Nessun webhook configurato sulla lista — consegna saltata", {
       placeId: place.id,
+      batchId,
     });
     return;
   }
@@ -105,22 +117,13 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
   const attempts = job.attemptsMade + 1;
 
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(secret ? { "X-Webhook-Secret": secret } : {}),
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await sendWebhook(url, secret, payload);
 
     await db.place.update({
       where: { id: place.id },
       data: { deliveryStatus: "delivered", deliveryAttempts: attempts, lastDeliveryAttemptAt: new Date() },
     });
-    await log("info", "webhook_delivery", "Consegna riuscita", { placeId: place.id });
+    await log("info", "webhook_delivery", "Consegna riuscita", { placeId: place.id, batchId });
   } catch (err) {
     const isLastAttempt = attempts >= (job.opts.attempts ?? 1);
     await db.place.update({
@@ -135,7 +138,7 @@ export async function processWebhookDelivery(job: Job<WebhookDeliveryJobData>) {
       "error",
       "webhook_delivery",
       `Consegna fallita (tentativo ${attempts}): ${String(err)}`,
-      { placeId: place.id, payload: { attempts } },
+      { placeId: place.id, batchId, payload: { attempts, final: isLastAttempt } },
     );
     throw err; // fa scattare retry/backoff di BullMQ (attempts:5, §6)
   }

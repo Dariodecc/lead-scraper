@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { Flask, Info, Pause, Play } from "@phosphor-icons/react";
 import { Field, Input, Select } from "@/components/ui/field";
+import { AgentSelect } from "@/components/agent-select";
 import { AreaAutocomplete, type AreaValue } from "@/components/ricerche/area-autocomplete";
 import { PLACE_TYPES } from "@/lib/placeTypes";
 import { PageHeader } from "@/components/ui/page-header";
@@ -38,6 +39,7 @@ type Frequency = "once" | "weekly" | "monthly";
 interface ListSummary {
   id: string;
   name: string;
+  hasWebhook: boolean;
 }
 
 interface RunRow {
@@ -67,6 +69,9 @@ function emptyDraft() {
     dayOfMonth: 1,
     time: "07:00",
     listId: "",
+    // Solo per le nuove ricerche senza lista scelta: come configurare quella creata in automatico.
+    aiAgent: "default",
+    copyFromListId: "",
   };
 }
 
@@ -120,7 +125,11 @@ export default function SearchDetailPage() {
   const load = useCallback(async () => {
     const listsRes = await fetch("/api/lists");
     const listsData = await listsRes.json();
-    setLists((listsData.lists ?? []).map((l: { id: string; name: string }) => ({ id: l.id, name: l.name })));
+    const allLists: ListSummary[] = listsData.lists ?? [];
+    setLists(allLists);
+    // Precompilato con l'ultima lista che ha un webhook: nel caso comune non c'è nulla da scegliere.
+    const template = allLists.find((l) => l.hasWebhook);
+    if (isNew && template) setDraft((d) => ({ ...d, copyFromListId: template.id }));
 
     // Altre ricerche già impostate — mostrate come riferimento sulla mappa qui sotto, per avere
     // un contesto di quanti km usano zone simili invece di indovinare da zero.
@@ -146,6 +155,8 @@ export default function SearchDetailPage() {
         dayOfMonth: s.scheduleDayOfMonth ?? 1,
         time: s.scheduleTime ?? "07:00",
         listId: s.listId ?? "",
+        aiAgent: "default",
+        copyFromListId: "",
       });
       setStatus(s.status);
       setRuns(s.runs ?? []);
@@ -161,7 +172,7 @@ export default function SearchDetailPage() {
 
   const selectedList = lists.find((l) => l.id === draft.listId) ?? null;
 
-  async function handleSave() {
+  async function handleSave(run = false) {
     const nextErrors: { area?: string; category?: string } = {};
     if (!draft.area) nextErrors.area = "Scegli una zona dai suggerimenti.";
     if (!draft.categoryPlaceType) nextErrors.category = "Seleziona una categoria.";
@@ -173,7 +184,9 @@ export default function SearchDetailPage() {
     setSaving(true);
     try {
       const body = {
-        title: draft.title.trim() || "Nuova ricerca",
+        title:
+          draft.title.trim() ||
+          `${PLACE_TYPES.find((t) => t.id === draft.categoryPlaceType)?.label} · ${draft.area.label.split(",")[0]}`,
         areaPlaceId: draft.area.placeId,
         areaLabel: draft.area.label,
         areaLat: draft.area.lat,
@@ -186,6 +199,10 @@ export default function SearchDetailPage() {
         scheduleDayOfMonth: draft.frequency === "monthly" ? draft.dayOfMonth : null,
         scheduleTime: draft.frequency === "once" ? null : draft.time,
         listId: draft.listId || null,
+        ...(isNew && {
+          run,
+          newList: draft.listId ? undefined : { aiAgent: draft.aiAgent, copyFromListId: draft.copyFromListId || null },
+        }),
       };
 
       const res = await fetch(isNew ? "/api/searches" : `/api/searches/${params.id}`, {
@@ -199,7 +216,7 @@ export default function SearchDetailPage() {
         return;
       }
       if (isNew) {
-        toast({ title: "Ricerca creata", tone: "success" });
+        toast({ title: run ? "Ricerca creata e avviata" : "Bozza salvata", tone: "success" });
         router.push(`/ricerche/${data.search.id}`);
       } else {
         toast({ title: "Modifiche salvate", tone: "success" });
@@ -462,7 +479,7 @@ export default function SearchDetailPage() {
               }
             >
               <Select value={draft.listId} onChange={(e) => setDraft((d) => ({ ...d, listId: e.target.value }))}>
-                <option value="">Nessuna — verrà creata al primo test</option>
+                <option value="">{isNew ? "Nuova lista (automatica)" : "Nessuna — verrà creata al primo test"}</option>
                 {lists.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
@@ -470,11 +487,36 @@ export default function SearchDetailPage() {
                 ))}
               </Select>
             </Field>
+            {isNew && !draft.listId && (
+              <>
+                <Field label="AI Agent">
+                  <AgentSelect value={draft.aiAgent} onChange={(aiAgent) => setDraft((d) => ({ ...d, aiAgent }))} />
+                </Field>
+                <Field label="Consegna" hint="Copia webhook, secret, campi e filtri di invio dalla lista scelta.">
+                  <Select
+                    value={draft.copyFromListId}
+                    onChange={(e) => setDraft((d) => ({ ...d, copyFromListId: e.target.value }))}
+                  >
+                    <option value="">Nessun invio (solo raccolta)</option>
+                    {lists.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        Come &ldquo;{l.name}&rdquo;{l.hasWebhook ? "" : " (senza webhook)"}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </>
+            )}
           </Section>
 
           <div className="sticky bottom-0 flex items-center justify-end gap-3 rounded-b-lg border-t border-border bg-card/90 px-5 py-3.5 backdrop-blur">
-            <Button variant="default" size="lg" loading={saving} onClick={handleSave}>
-              {isNew ? "Crea ricerca" : "Salva modifiche"}
+            {isNew && (
+              <Button variant="outline" size="lg" disabled={saving} onClick={() => handleSave()}>
+                Salva bozza
+              </Button>
+            )}
+            <Button variant="default" size="lg" loading={saving} onClick={() => handleSave(isNew)}>
+              {isNew ? "Crea e avvia" : "Salva modifiche"}
             </Button>
           </div>
         </Panel>
