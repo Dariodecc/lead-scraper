@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { isInternalAddress, resolvesInternally } from "../src/lib/webhookTarget";
+import { isInternalAddress, webhookUrlError } from "../src/lib/webhookTarget";
 
 test("riconosce gli indirizzi interni", () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "172.18.0.2", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:127.0.0.1"]) {
@@ -14,8 +15,14 @@ test("lascia passare gli indirizzi pubblici", () => {
   }
 });
 
-test("blocca un URL con IP interno, anche IPv6 tra parentesi", async () => {
-  assert.equal(await resolvesInternally(new URL("http://[::1]:6379/")), true);
-  assert.equal(await resolvesInternally(new URL("http://127.0.0.1/")), true);
-  assert.equal(await resolvesInternally(new URL("http://8.8.8.8/")), false);
+test("rifiuta URL interni o non http", async () => {
+  for (const url of ["http://[::1]:6379/", "http://127.0.0.1/", "http://localhost:5432/", "file:///etc/passwd", "ciao"]) {
+    assert.notEqual(await webhookUrlError(url), null, url);
+  }
+  assert.equal(await webhookUrlError("http://8.8.8.8/hook"), null);
+});
+
+test("web e worker usano lo stesso controllo", () => {
+  const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+  assert.equal(read("worker/src/lib/webhookTarget.ts"), read("src/lib/webhookTarget.ts"));
 });
