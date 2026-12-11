@@ -3,6 +3,7 @@ import { getOpenAiApiKey, getOpenAiCostRates } from "./settings";
 import { makeLogger } from "./log";
 import type { WebsiteCheckResult } from "./websiteCheck";
 import { getFirstSeenYear } from "./domainAge";
+import { ownWebsite } from "./crmEvidence";
 
 // Analisi AI del sito (opt-in per Lista, §7.2 Attributi) — non giudica solo il sito, ma la
 // potenzialità del lead nel suo complesso (attività + sito + segnali raccolti). Schema di output
@@ -149,6 +150,9 @@ async function callOpenAi(params: {
       ? `Segnali tecnici reali rilevati: codice risposta HTTP ${wc.httpStatus ?? "nessuna risposta (sito irraggiungibile)"}; HTTPS: ${wc.isHttps == null ? "n/d" : wc.isHttps ? "sì" : "no"}; ${wc.redirectedToDifferentDomain ? `redirect verso un dominio diverso (${wc.finalUrl}) — possibile dominio scaduto/parcheggiato` : "nessun redirect verso un altro dominio"}; dominio online (prima scansione nota su Wayback Machine) dal: ${params.firstSeenYear ?? "dato non disponibile"}.`
       : "Nessun controllo tecnico disponibile per questo sito."
     : "Nessun sito web presente.";
+  const unreachableHint = ownWebsite(params.websiteUrl) && siteDoesNotOpen(wc)
+    ? "\nIl sito esiste ed è dell'attività, ma al controllo non si è aperto: non descriverlo come assente e classificalo \"datato\"."
+    : "";
 
   // Il blocco dati è sempre allegato in automatico: è dato runtime (nome, sito, segnali tecnici
   // reali, testo pagina), non un'istruzione — un prompt statico scritto in anticipo non può
@@ -159,7 +163,7 @@ async function callOpenAi(params: {
 Categoria: ${params.category ?? "n/d"}
 Indirizzo: ${params.address}
 Sito web: ${params.websiteUrl ?? "assente"}
-${technicalSignals}
+${technicalSignals}${unreachableHint}
 Rating: ${params.rating ?? "n/d"} (${params.reviewCount ?? 0} recensioni)
 Fascia di prezzo rilevata: ${params.priceLevel ?? "n/d"}
 Stato attività: ${params.businessStatus ?? "n/d"}
@@ -331,6 +335,25 @@ export function cleanSiteNote(raw: unknown, statoSito: StatoSito | null): string
   return text;
 }
 
+const SITE_NOTE_UNREACHABLE = "quando lo abbiamo controllato, il vostro sito non si apriva";
+
+// Un 401/403/429 è spesso una protezione contro i bot: non si può dire al titolare che il sito è giù.
+const siteDoesNotOpen = (check: WebsiteCheckResult | null) =>
+  !!check && (!!check.loadFailed || [404, 410].includes(check.httpStatus ?? 0) || (check.httpStatus ?? 0) >= 500);
+
+/** Chi ha un dominio proprio non è mai "senza sito", anche se al controllo non si apriva. */
+export function correctSiteVerdict(
+  websiteUrl: string | null,
+  check: WebsiteCheckResult | null,
+  statoSito: StatoSito | null,
+  note: string | null,
+): { statoSito: StatoSito | null; osservazioneSito: string | null } {
+  if (!ownWebsite(websiteUrl)) return { statoSito, osservazioneSito: note };
+  if (siteDoesNotOpen(check)) return { statoSito: "datato", osservazioneSito: SITE_NOTE_UNREACHABLE };
+  if (statoSito === "assente") return { statoSito: "datato", osservazioneSito: null };
+  return { statoSito, osservazioneSito: note };
+}
+
 // assente/datato→segnale negativo per il sito, base→ancora un'opportunità ma non "rotto",
 // performante→sito curato. Il nostro websiteStatus ha solo 3 stati: collassiamo "datato" e "base"
 // su "outdated" (entrambi restano opportunità di vendita nella logica del prompt).
@@ -417,7 +440,10 @@ export async function runAiAnalysisForPlace(
   }
 
   const attrs = await ensureAiAttributes(db, list.id);
-  const { result } = outcome;
+  const result = {
+    ...outcome.result,
+    ...correctSiteVerdict(place.websiteUrl, params.websiteCheck, outcome.result.statoSito, outcome.result.osservazioneSito),
+  };
   const websiteStatusOverride = result.statoSito ? STATO_SITO_TO_WEBSITE_STATUS[result.statoSito] : null;
   if (websiteStatusOverride) place.websiteStatus = websiteStatusOverride;
 
