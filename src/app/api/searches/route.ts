@@ -4,6 +4,7 @@ import { computeNextRunAt } from "@/lib/scheduling";
 import { placeTypeLabel } from "@/lib/placeTypes";
 import { createQuickList } from "@/lib/quickList";
 import { enqueueSearchRun } from "@/lib/queue";
+import { webhookUrlError } from "@/lib/webhookTarget";
 
 export async function GET() {
   const searches = await db.search.findMany({
@@ -21,6 +22,12 @@ export async function POST(req: Request) {
     if (body[field] == null) {
       return NextResponse.json({ error: `${field} richiesto` }, { status: 400 });
     }
+  }
+
+  const webhook = body.newList?.webhook;
+  if (webhook) {
+    const error = await webhookUrlError(String(webhook.url ?? ""));
+    if (error) return NextResponse.json({ error }, { status: 400 });
   }
 
   const frequency = body.frequency as "once" | "weekly" | "monthly";

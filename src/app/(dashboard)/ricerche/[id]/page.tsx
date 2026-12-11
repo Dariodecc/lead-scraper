@@ -7,6 +7,9 @@ import dynamic from "next/dynamic";
 import { Flask, Info, Pause, Play } from "@phosphor-icons/react";
 import { Field, Input, Select } from "@/components/ui/field";
 import { AgentSelect } from "@/components/agent-select";
+import { WebhookFields } from "@/components/webhook-fields";
+import { AI_FIELDS } from "@/lib/aiFields";
+import { FIXED_PLACE_FIELDS } from "@/lib/placeFields";
 import { AreaAutocomplete, type AreaValue } from "@/components/ricerche/area-autocomplete";
 import { PLACE_TYPES } from "@/lib/placeTypes";
 import { PageHeader } from "@/components/ui/page-header";
@@ -72,6 +75,7 @@ function emptyDraft() {
     // Solo per le nuove ricerche senza lista scelta: come configurare quella creata in automatico.
     aiAgent: "default",
     copyFromListId: "",
+    webhook: { url: "", secret: "", outboundFields: [] as string[] },
   };
 }
 
@@ -157,6 +161,7 @@ export default function SearchDetailPage() {
         listId: s.listId ?? "",
         aiAgent: "default",
         copyFromListId: "",
+        webhook: emptyDraft().webhook,
       });
       setStatus(s.status);
       setRuns(s.runs ?? []);
@@ -201,7 +206,11 @@ export default function SearchDetailPage() {
         listId: draft.listId || null,
         ...(isNew && {
           run,
-          newList: draft.listId ? undefined : { aiAgent: draft.aiAgent, copyFromListId: draft.copyFromListId || null },
+          newList: draft.listId
+            ? undefined
+            : draft.copyFromListId === "new"
+              ? { aiAgent: draft.aiAgent, webhook: draft.webhook }
+              : { aiAgent: draft.aiAgent, copyFromListId: draft.copyFromListId || null },
         }),
       };
 
@@ -474,7 +483,9 @@ export default function SearchDetailPage() {
                     </Link>
                   </>
                 ) : (
-                  "Webhook, prompt AI e filtri di invio si configurano nella lista di destinazione."
+                  isNew
+                    ? "Con la lista automatica scegli qui sotto agente e consegna."
+                    : "Webhook, agente AI e filtri di invio si configurano nella lista di destinazione."
                 )
               }
             >
@@ -492,12 +503,20 @@ export default function SearchDetailPage() {
                 <Field label="AI Agent">
                   <AgentSelect value={draft.aiAgent} onChange={(aiAgent) => setDraft((d) => ({ ...d, aiAgent }))} />
                 </Field>
-                <Field label="Consegna" hint="Copia webhook, secret, campi e filtri di invio dalla lista scelta.">
+                <Field
+                  label="Consegna"
+                  hint={
+                    draft.copyFromListId === "new"
+                      ? "Dopo la creazione si modifica dalla lista."
+                      : "Copia webhook, secret, campi e filtri di invio dalla lista scelta."
+                  }
+                >
                   <Select
                     value={draft.copyFromListId}
                     onChange={(e) => setDraft((d) => ({ ...d, copyFromListId: e.target.value }))}
                   >
                     <option value="">Nessun invio (solo raccolta)</option>
+                    <option value="new">Nuovo webhook…</option>
                     {lists.map((l) => (
                       <option key={l.id} value={l.id}>
                         Come &ldquo;{l.name}&rdquo;{l.hasWebhook ? "" : " (senza webhook)"}
@@ -505,6 +524,14 @@ export default function SearchDetailPage() {
                     ))}
                   </Select>
                 </Field>
+                {draft.copyFromListId === "new" && (
+                  <WebhookFields
+                    value={draft.webhook}
+                    onChange={(webhook) => setDraft((d) => ({ ...d, webhook }))}
+                    fields={[...FIXED_PLACE_FIELDS, ...(draft.aiAgent === "none" ? [] : AI_FIELDS)]}
+                    testUrl="/api/webhook-test"
+                  />
+                )}
               </>
             )}
           </Section>
