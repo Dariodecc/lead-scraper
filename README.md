@@ -44,6 +44,10 @@ Impostare `TWENTY_WORKFLOW_URL` sull'URL del workflow Twenty e
 quell'URL come webhook inviano i lead verificati al workflow. Dalla scheda della
 lista basta configurare l'URL. Il worker aggiunge l'autenticazione al momento dell'invio.
 
+L'invio è automatico anche senza sito: se il sito non conferma il nome valgono nome e
+indirizzo di Google. Restano **Da verificare** i contatti senza telefono e quelli per cui il
+CRM ha già un'azienda simile.
+
 Per i lead **Da verificare**, aprire la scheda del risultato e usare il codice
 dell'operatore (`TWENTY_REVIEW_TOKEN` nel container web). Inserire il nome tratto
 da una fonte indipendente e il suo URL, quindi confermare. Se Twenty segnala più
