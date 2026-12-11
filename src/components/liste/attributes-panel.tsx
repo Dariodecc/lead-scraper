@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import { Check, Plus, Trash, X } from "@phosphor-icons/react";
-import { Field, Input, Select, Textarea, inputClass, selectClass } from "@/components/ui/field";
+import { AgentSelect } from "@/components/agent-select";
+import { Field, Input, Select, inputClass, selectClass } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { Tabs } from "@/components/ui/tabs";
 import { useConfirm } from "@/components/ui/confirm";
 import { useToast } from "@/components/ui/toast";
 import { FIXED_PLACE_FIELDS } from "@/lib/placeFields";
-import { formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   DELIVERY_RULE_FIELDS,
@@ -30,23 +30,6 @@ export interface ListAttribute {
 function emptyCondition(): DeliveryRuleCondition {
   return { field: DELIVERY_RULE_FIELDS[0].key, operator: "eq", value: "" };
 }
-
-const AI_PROMPT_PLACEHOLDER = `Sei un analista che valuta se contattare questa attività come potenziale cliente per servizi di siti web/marketing.
-
-Valuta in particolare: [scrivi qui i tuoi criteri specifici, es. settore, zona, dimensione].
-
-Rispondi SOLO con un oggetto JSON valido con questi campi:
-- "punteggio": intero 0-100
-- "escludi_da_pipeline": true/false
-- "motivo_esclusione": stringa o null (solo se escluso)
-- "motivo_pipeline": stringa o null (solo se NON escluso, perché merita di entrare in pipeline)
-- "descrizione": 2-4 frasi in italiano`;
-
-// Bound reale di worker/src/screenshot.ts (screenshot ridimensionato a 1024x2000 prima di
-// inviarlo) — dopo il ridimensionamento interno di OpenAI (lato corto a 768px) l'immagine finale
-// è al più ~768x1500px, cioè 6 tile. Formula ufficiale gpt-4o-mini: 2833 token base + 5667 per
-// tile (developers.openai.com/api/docs/guides/images-vision) — non una stima a caso.
-const VISION_MAX_TOKENS = 2833 + 6 * 5667;
 
 type TabKey = "colonne" | "campi" | "ai" | "filtri" | "webhook";
 
@@ -93,9 +76,7 @@ function DeliveryFilterSection({
   listId,
   initialRules,
   initialChainThreshold,
-  initialAiEnabled,
-  initialAiPromptMd,
-  initialAiVisionEnabled,
+  initialAiAgent,
   initialWebhookUrl,
   initialHasWebhookSecret,
   initialOutboundFields,
@@ -106,9 +87,7 @@ function DeliveryFilterSection({
   listId: string;
   initialRules: DeliveryRules | null;
   initialChainThreshold: number | null;
-  initialAiEnabled: boolean;
-  initialAiPromptMd: string | null;
-  initialAiVisionEnabled: boolean;
+  initialAiAgent: string;
   initialWebhookUrl: string | null;
   initialHasWebhookSecret: boolean;
   initialOutboundFields: string[] | null;
@@ -120,23 +99,13 @@ function DeliveryFilterSection({
   const [chainThreshold, setChainThreshold] = useState<string>(
     initialChainThreshold != null ? String(initialChainThreshold) : "",
   );
-  const [aiEnabled, setAiEnabled] = useState(initialAiEnabled);
-  const [aiPromptMd, setAiPromptMd] = useState(initialAiPromptMd ?? "");
-  const [aiVisionEnabled, setAiVisionEnabled] = useState(initialAiVisionEnabled);
-  const [openAiInputCostPer1M, setOpenAiInputCostPer1M] = useState(0.15);
+  const [aiAgent, setAiAgent] = useState(initialAiAgent);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [webhookUrl, setWebhookUrl] = useState(initialWebhookUrl ?? "");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [outboundFields, setOutboundFields] = useState<string[]>(initialOutboundFields ?? []);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/settings")
-      .then((r) => r.json())
-      .then((d) => {
-        if (typeof d.openAiInputCostPer1M === "number") setOpenAiInputCostPer1M(d.openAiInputCostPer1M);
-      })
-      .catch(() => {});
-  }, []);
 
   function updateCondition(i: number, patch: Partial<DeliveryRuleCondition>) {
     setConditions((cs) => cs.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
@@ -155,9 +124,7 @@ function DeliveryFilterSection({
         body: JSON.stringify({
           deliveryRules: conditions.length > 0 ? { conditions } : null,
           excludeChainsThreshold: chainThreshold.trim() ? Number(chainThreshold) : null,
-          aiAnalysisEnabled: aiEnabled,
-          aiPromptMd: aiEnabled ? aiPromptMd : null,
-          aiVisionEnabled: aiEnabled && aiVisionEnabled,
+          aiAgent,
           outboundWebhookUrl: webhookUrl,
           outboundWebhookSecret: webhookSecret || undefined,
           outboundFields: outboundFields.length > 0 ? outboundFields : null,
@@ -176,6 +143,31 @@ function DeliveryFilterSection({
     }
   }
 
+  async function testWebhook() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await fetch(`/api/lists/${listId}/webhook-test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: webhookUrl || undefined, secret: webhookSecret || undefined }),
+      });
+      const data = await res.json();
+      setTestResult(
+        data.error
+          ? { ok: false, text: data.error }
+          : {
+              ok: data.ok,
+              text: `${data.status ? `HTTP ${data.status}` : "Nessuna risposta"} in ${data.durationMs} ms ${data.response}`,
+            },
+      );
+    } catch {
+      setTestResult({ ok: false, text: "Test non riuscito: controlla la connessione." });
+    } finally {
+      setTesting(false);
+    }
+  }
+
   const showSave = tab === "ai" || tab === "filtri" || tab === "webhook";
 
   return (
@@ -183,75 +175,22 @@ function DeliveryFilterSection({
       <div hidden={tab !== "ai"}>
         <Block
           title="Analisi AI del lead"
-          description="Per ogni nuovo risultato l'AI scrive una valutazione e un punteggio di contattabilità, e può escluderlo dall'invio (catena, multinazionale, sito già ottimo, attività chiusa)."
+          description="L'agente valuta ogni nuovo risultato, gli dà un punteggio e può escluderlo dall'invio. Se l'analisi fallisce, il risultato non viene inviato finché non lo rilanci."
         >
-          <div className="grid gap-5">
-            <Switch
-              checked={aiEnabled}
-              onChange={setAiEnabled}
-              label="Attiva l'analisi AI per questa lista"
-              description="Richiede la chiave API OpenAI in Impostazioni."
-            />
-
-            <details className="group rounded-md border border-border bg-muted/50 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-              <summary className="cursor-pointer text-[13px] font-medium text-foreground marker:text-muted-soft">
-                Come funziona
-              </summary>
-              <p className="mt-2">
-                Crea 6 campi: Analisi, Punteggio contattabilità (0-100, ordinabile in tabella — la priorità di contatto
-                è il punteggio stesso), Escludi da pipeline, Motivo esclusione, Motivo pipeline, Sito online dal. Se
-                l&apos;AI segnala l&apos;esclusione, il risultato non viene inviato al webhook — stesso meccanismo delle
-                catene rilevate a testo (scheda Filtri). Se l&apos;analisi fallisce del tutto (es. errore OpenAI), il
-                risultato NON viene inviato finché non la rilanci da Logs.
-              </p>
-            </details>
-
-            {aiEnabled && (
+          <Field
+            label="Agente"
+            hint={
               <>
-                <Field
-                  label="Prompt di analisi personalizzato (Markdown)"
-                  optional
-                  hint={
-                    <>
-                      Se compilato, <strong className="font-semibold text-foreground">sostituisce integralmente</strong>{" "}
-                      le istruzioni di default: devi includere tu la richiesta di rispondere in JSON con almeno{" "}
-                      <code className="font-mono">punteggio</code> (0-100), <code className="font-mono">escludi_da_pipeline</code>{" "}
-                      (booleano) e <code className="font-mono">descrizione</code>. Se ne ometti uno l&apos;analisi fallirà
-                      (errore visibile nei Logs). I dati dell&apos;attività vengono allegati in automatico sotto al tuo
-                      prompt. Lascia vuoto per le istruzioni di default.
-                    </>
-                  }
-                >
-                  <Textarea
-                    rows={10}
-                    placeholder={AI_PROMPT_PLACEHOLDER}
-                    className="font-mono text-xs"
-                    value={aiPromptMd}
-                    onChange={(e) => setAiPromptMd(e.target.value)}
-                  />
-                </Field>
-
-                <Switch
-                  checked={aiVisionEnabled}
-                  onChange={setAiVisionEnabled}
-                  label="Analizza anche uno screenshot del sito (visione gpt-4o-mini)"
-                  description={
-                    <>
-                      L&apos;AI vede davvero il design invece di dedurlo dal solo testo estratto. Spento di default:{" "}
-                      <strong className="font-semibold text-foreground">
-                        costo aggiuntivo reale fino a {formatUsd((VISION_MAX_TOKENS / 1_000_000) * openAiInputCostPer1M, 4)}{" "}
-                        per lead con sito
-                      </strong>{" "}
-                      (screenshot dell&apos;intera pagina in un&apos;unica immagine, ridimensionata prima dell&apos;invio).
-                      Le immagini costano molto più del solo testo: {VISION_MAX_TOKENS.toLocaleString("it-IT")} token
-                      contro le poche centinaia di un&apos;analisi testuale. Calcolato dal tasso OpenAI impostato in
-                      Impostazioni.
-                    </>
-                  }
-                />
+                Prompt e screenshot si configurano in{" "}
+                <Link className="font-medium text-brand underline-offset-2 hover:underline" href="/ai-agent">
+                  AI Agent
+                </Link>
+                . Richiede la chiave API OpenAI in Impostazioni.
               </>
-            )}
-          </div>
+            }
+          >
+            <AgentSelect value={aiAgent} onChange={setAiAgent} />
+          </Field>
         </Block>
       </div>
 
@@ -377,6 +316,19 @@ function DeliveryFilterSection({
                 onChange={(e) => setWebhookSecret(e.target.value)}
               />
             </Field>
+            <div className="grid justify-items-start gap-2">
+              <Button variant="outline" size="sm" loading={testing} disabled={!webhookUrl} onClick={testWebhook}>
+                Invia evento di prova
+              </Button>
+              {testResult && (
+                <p
+                  role="status"
+                  className={cn("break-all text-xs", testResult.ok ? "text-success-fg" : "text-destructive-fg")}
+                >
+                  {testResult.text}
+                </p>
+              )}
+            </div>
             <div>
               <div className="text-[13px] font-medium">Campi da inviare nel payload</div>
               <p className="mt-0.5 text-xs text-muted-foreground">
@@ -417,9 +369,7 @@ export function AttributesPanel({
   visibleFields,
   deliveryRules,
   excludeChainsThreshold,
-  aiAnalysisEnabled,
-  aiPromptMd,
-  aiVisionEnabled,
+  aiAgent,
   outboundWebhookUrl,
   hasOutboundWebhookSecret,
   outboundFields,
@@ -430,9 +380,7 @@ export function AttributesPanel({
   visibleFields: string[];
   deliveryRules: DeliveryRules | null;
   excludeChainsThreshold: number | null;
-  aiAnalysisEnabled: boolean;
-  aiPromptMd: string | null;
-  aiVisionEnabled: boolean;
+  aiAgent: string;
   outboundWebhookUrl: string | null;
   hasOutboundWebhookSecret: boolean;
   outboundFields: string[] | null;
@@ -579,9 +527,7 @@ export function AttributesPanel({
           listId={listId}
           initialRules={deliveryRules}
           initialChainThreshold={excludeChainsThreshold}
-          initialAiEnabled={aiAnalysisEnabled}
-          initialAiPromptMd={aiPromptMd}
-          initialAiVisionEnabled={aiVisionEnabled}
+          initialAiAgent={aiAgent}
           initialWebhookUrl={outboundWebhookUrl}
           initialHasWebhookSecret={hasOutboundWebhookSecret}
           initialOutboundFields={outboundFields}

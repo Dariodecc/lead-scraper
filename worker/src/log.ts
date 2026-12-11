@@ -10,6 +10,7 @@ export function makeLogger(db: PrismaClient) {
       placeId?: string | null;
       payload?: unknown;
       costUsd?: number | null;
+      batchId?: string | null;
     } = {},
   ) {
     return db.log.create({
@@ -21,6 +22,7 @@ export function makeLogger(db: PrismaClient) {
         placeId: extra.placeId ?? undefined,
         payload: extra.payload as never,
         costUsd: extra.costUsd ?? undefined,
+        batchId: extra.batchId ?? undefined,
       },
     });
   };

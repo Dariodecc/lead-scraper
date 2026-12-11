@@ -374,6 +374,14 @@ export async function ensureAiAttributes(
  * questo (gate analisi→consegna) E dell'eventuale richiesta di esclusione dalla pipeline dell'AI
  * stessa (stesso meccanismo già usato per l'esclusione catene).
  */
+/** Prompt e visione effettivi di una lista: l'agente assegnato vince sui campi legacy della lista. */
+export async function resolveAiConfig(db: PrismaClient, list: List) {
+  const agent = list.aiAgentId ? await db.aiAgent.findUnique({ where: { id: list.aiAgentId } }) : null;
+  return agent
+    ? { promptMd: agent.promptMd || null, visionEnabled: agent.visionEnabled }
+    : { promptMd: list.aiPromptMd, visionEnabled: list.aiVisionEnabled };
+}
+
 export async function runAiAnalysisForPlace(
   db: PrismaClient,
   place: Place,
@@ -382,6 +390,7 @@ export async function runAiAnalysisForPlace(
 ): Promise<{ success: boolean; excludeFromPipeline: boolean; excludeReason?: string }> {
   const log = makeLogger(db);
   const firstSeenYear = place.websiteUrl ? await getFirstSeenYear(place.websiteUrl) : null;
+  const ai = await resolveAiConfig(db, list);
   const outcome = await callOpenAi({
     businessName: place.businessName,
     category: place.category,
@@ -395,8 +404,8 @@ export async function runAiAnalysisForPlace(
     estimationConfidence: place.estimationConfidence,
     websiteCheck: params.websiteCheck,
     firstSeenYear,
-    customPromptMd: list.aiPromptMd,
-    visionEnabled: list.aiVisionEnabled,
+    customPromptMd: ai.promptMd,
+    visionEnabled: ai.visionEnabled,
   });
 
   if (!outcome.ok) {

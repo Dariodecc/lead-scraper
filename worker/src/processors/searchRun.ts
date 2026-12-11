@@ -9,7 +9,7 @@ import { enqueueWebhookDelivery } from "../queue";
 import { makeLogger } from "../log";
 import { generateGrid } from "../grid";
 import { evaluateDeliveryRules, type DeliveryRules } from "../deliveryRules";
-import { runAiAnalysisForPlace, ensureAiAttributes } from "../aiAnalysis";
+import { runAiAnalysisForPlace, ensureAiAttributes, resolveAiConfig } from "../aiAnalysis";
 import { forwardsToCrm, qualifiesForCrm, registerCrmDelivery } from "../crmDelivery";
 
 const db = new PrismaClient();
@@ -128,6 +128,7 @@ export async function processSearchRun(job: Job<SearchRunJobData>) {
   const deliveryRules = list.deliveryRules as DeliveryRules | null;
   const targetsCrm = forwardsToCrm(list.outboundWebhookUrl);
   if (list.aiAnalysisEnabled) await ensureAiAttributes(db, list.id);
+  const visionEnabled = list.aiAnalysisEnabled && (await resolveAiConfig(db, list)).visionEnabled;
 
   const quotaCap = await getQuotaCap();
   const usedToday = await googleApiCallsUsedToday();
@@ -237,7 +238,7 @@ export async function processSearchRun(job: Job<SearchRunJobData>) {
       });
 
       const websiteCheck = details.websiteUrl
-        ? await checkWebsiteStatus(details.websiteUrl, list.aiAnalysisEnabled && list.aiVisionEnabled)
+        ? await checkWebsiteStatus(details.websiteUrl, visionEnabled)
         : null;
       const websiteStatus = details.websiteUrl ? (websiteCheck?.status ?? "outdated") : "none";
       const firstSeenAt = new Date();

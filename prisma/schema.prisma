@@ -123,6 +123,11 @@ model List {
   // design invece di dedurlo dal solo testo estratto. Vedi worker/src/screenshot.ts.
   aiVisionEnabled Boolean @default(false) @map("ai_vision_enabled")
 
+  // Agente AI che analizza i lead di questa lista. null = istruzioni standard (o, per le liste
+  // non ancora migrate, aiPromptMd/aiVisionEnabled qui sopra).
+  aiAgentId String?  @map("ai_agent_id") @db.Uuid
+  aiAgent   AiAgent? @relation(fields: [aiAgentId], references: [id], onDelete: SetNull)
+
   // Webhook in uscita — SOLO a livello di Lista (non Impostazioni, non per-ricerca).
   outboundWebhookUrl             String? @map("outbound_webhook_url")
   outboundWebhookSecretEncrypted String? @map("outbound_webhook_secret_encrypted")
@@ -136,6 +141,21 @@ model List {
   searches    Search[]
 
   @@map("lists")
+}
+
+// Prompt di analisi riusabile: si scrive una volta e si assegna alle liste.
+model AiAgent {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String
+  // Vuoto = istruzioni di valutazione standard.
+  promptMd      String   @default("") @map("prompt_md")
+  visionEnabled Boolean  @default(false) @map("vision_enabled")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  lists List[]
+
+  @@map("ai_agents")
 }
 
 model ListAttribute {
@@ -231,6 +251,7 @@ model CrmDelivery {
   dueAt         DateTime          @default(now()) @map("due_at")
   leaseToken    String?           @map("lease_token") @db.Uuid
   message       String?
+  batchId       String?           @map("batch_id") @db.Uuid
   updatedAt     DateTime          @updatedAt @map("updated_at")
 
   @@index([status, dueAt])
@@ -305,8 +326,12 @@ model Log {
   placeId String? @map("place_id_fk") @db.Uuid
   place   Place?  @relation(fields: [placeId], references: [id], onDelete: SetNull)
 
+  // Raggruppa le righe di una stessa operazione di massa (es. reinvio di tutti i falliti).
+  batchId String? @map("batch_id") @db.Uuid
+
   createdAt DateTime @default(now()) @map("created_at")
 
+  @@index([batchId])
   @@index([level])
   @@index([category])
   @@index([createdAt])

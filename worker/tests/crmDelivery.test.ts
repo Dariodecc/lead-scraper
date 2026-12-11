@@ -38,6 +38,7 @@ function fixture(context: TestContext, candidates: Company[] = []) {
     dueAt: new Date(),
     leaseToken: token,
     message: null,
+    batchId: null,
     updatedAt: new Date(),
   };
   const db = {

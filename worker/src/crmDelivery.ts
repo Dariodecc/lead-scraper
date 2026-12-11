@@ -181,6 +181,22 @@ export async function deliverCrmRecord(
   }
 }
 
+// La consegna CRM non passa dalla coda webhook: senza questa riga il suo esito non comparirebbe nei Logs.
+async function logCrmOutcome(db: PrismaClient, placeId: string) {
+  const result = await db.crmDelivery.findUnique({ where: { placeId } });
+  if (!result) return;
+  const [level, message] =
+    result.status === "delivered" ? (["info", "Consegna CRM riuscita"] as const)
+    : result.status === "review" ? (["warning", `Consegna CRM da verificare: ${result.message ?? ""}`] as const)
+    : (["error", `Consegna CRM fallita (tentativo ${result.attempts}): ${result.message ?? ""}`] as const);
+  await db.log.create({
+    data: {
+      level, category: "webhook_delivery", message, placeId, batchId: result.batchId,
+      payload: { attempts: result.attempts, final: result.status !== "pending" },
+    },
+  });
+}
+
 export function startCrmDeliveryWorker(db: PrismaClient) {
   const configured = integration;
   if (!configured) return async () => {};
@@ -205,7 +221,9 @@ export function startCrmDeliveryWorker(db: PrismaClient) {
       where: { placeId: next.placeId },
       include: deliveryInclude,
     });
-    if (delivery?.leaseToken === token) await deliverCrmRecord(db, delivery, token, client, webhook);
+    if (delivery?.leaseToken !== token) return;
+    await deliverCrmRecord(db, delivery, token, client, webhook);
+    await logCrmOutcome(db, delivery.placeId);
   }
 
   let active: Promise<void> | undefined;
