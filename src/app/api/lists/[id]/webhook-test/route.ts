@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
-import { postWebhook, webhookUrlError } from "@/lib/webhookTarget";
+import { runWebhookTest } from "@/lib/webhookTest";
 
-/**
- * Invia un payload di prova (event "lead.test") e restituisce la risposta del destinatario.
- * Usa url e secret appena scritti nel form, se presenti, così si prova prima di salvare.
- */
+/** Prova il webhook di una lista, con url e secret del form se presenti (così si prova prima di salvare). */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await req.json().catch(() => ({}));
@@ -14,58 +11,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!list) return NextResponse.json({ error: "Lista non trovata" }, { status: 404 });
 
   const url: string | null = body.url || list.outboundWebhookUrl;
-  const urlError = url ? await webhookUrlError(url) : "Inserisci un URL http o https valido.";
-  if (!url || urlError) return NextResponse.json({ error: urlError }, { status: 400 });
-  // Il workflow CRM vuole dati e credenziali di un lead vero: un payload finto fallirebbe sempre
-  // (o creerebbe record spazzatura nel CRM).
-  if (new URL(url).pathname.startsWith("/webhooks/workflows/")) {
-    return NextResponse.json(
-      { error: "Questo è il workflow del CRM: si prova reinviando un risultato reale, non con dati finti." },
-      { status: 409 },
-    );
-  }
-
   // Il secret salvato va solo all'URL salvato: per provarne un altro va riscritto nel form.
   const stored = list.outboundWebhookSecretEncrypted;
   const secret: string | null =
     body.secret || (stored && url === list.outboundWebhookUrl ? decryptSecret(stored) : null);
-  const payload = {
-    event: "lead.test",
-    place_id: "test-place-id",
-    business_name: "Attività di prova",
-    address: "Via di Prova 1, Milano",
-    lat: 45.4642,
-    lng: 9.19,
-    phone: "+39 02 0000000",
-    attributes: { website_status: "none" },
-    discovered_at: new Date().toISOString(),
-  };
 
-  const started = Date.now();
-  let status: number | null = null;
-  let responseText = "";
-  try {
-    const res = await postWebhook(url, {
-      headers: { "Content-Type": "application/json", ...(secret ? { "X-Webhook-Secret": secret } : {}) },
-      body: JSON.stringify(payload),
-      timeoutMs: 15_000,
-    });
-    status = res.status;
-    responseText = res.text;
-  } catch (err) {
-    responseText = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError") ? "tempo scaduto" : "connessione non riuscita";
-  }
-  const ok = status !== null && status >= 200 && status < 300;
-  const durationMs = Date.now() - started;
-
-  await db.log.create({
-    data: {
-      level: ok ? "info" : "error",
-      category: "webhook_delivery",
-      message: `Test webhook lista "${list.name}": ${status ? `HTTP ${status}` : "nessuna risposta"} (${durationMs} ms)`,
-      payload: { test: true, listId: id, status, durationMs, response: responseText },
-    },
-  });
-
-  return NextResponse.json({ ok, status, durationMs, response: responseText });
+  const result = await runWebhookTest(url, secret, `lista "${list.name}"`, id);
+  return NextResponse.json(result.body, { status: result.httpStatus });
 }

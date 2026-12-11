@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Check, Plus, Trash, X } from "@phosphor-icons/react";
+import { Plus, Trash, X } from "@phosphor-icons/react";
 import { AgentSelect } from "@/components/agent-select";
-import { Field, Input, Select, inputClass, selectClass } from "@/components/ui/field";
+import { Field, Select, inputClass, selectClass } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
+import { ChipToggle } from "@/components/ui/chip-toggle";
+import { WebhookFields } from "@/components/webhook-fields";
 import { Tabs } from "@/components/ui/tabs";
 import { useConfirm } from "@/components/ui/confirm";
 import { useToast } from "@/components/ui/toast";
+import { AI_FIELDS } from "@/lib/aiFields";
 import { FIXED_PLACE_FIELDS } from "@/lib/placeFields";
 import { cn } from "@/lib/utils";
 import {
@@ -51,26 +54,6 @@ function Block({
   );
 }
 
-/** Pulsante a chip on/off per scegliere campi (colonne, payload webhook). */
-function ChipToggle({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13px] font-medium transition-colors",
-        active
-          ? "border-brand/40 bg-brand-soft text-brand"
-          : "border-border bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground",
-      )}
-    >
-      {active && <Check size={13} weight="bold" aria-hidden />}
-      {children}
-    </button>
-  );
-}
-
 function DeliveryFilterSection({
   tab,
   listId,
@@ -100,8 +83,6 @@ function DeliveryFilterSection({
     initialChainThreshold != null ? String(initialChainThreshold) : "",
   );
   const [aiAgent, setAiAgent] = useState(initialAiAgent);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [webhookUrl, setWebhookUrl] = useState(initialWebhookUrl ?? "");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [outboundFields, setOutboundFields] = useState<string[]>(initialOutboundFields ?? []);
@@ -109,10 +90,6 @@ function DeliveryFilterSection({
 
   function updateCondition(i: number, patch: Partial<DeliveryRuleCondition>) {
     setConditions((cs) => cs.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
-  }
-
-  function toggleOutboundField(key: string) {
-    setOutboundFields((fs) => (fs.includes(key) ? fs.filter((k) => k !== key) : [...fs, key]));
   }
 
   async function save() {
@@ -140,31 +117,6 @@ function DeliveryFilterSection({
       onChanged();
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function testWebhook() {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const res = await fetch(`/api/lists/${listId}/webhook-test`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: webhookUrl || undefined, secret: webhookSecret || undefined }),
-      });
-      const data = await res.json();
-      setTestResult(
-        data.error
-          ? { ok: false, text: data.error }
-          : {
-              ok: data.ok,
-              text: `${data.status ? `HTTP ${data.status}` : "Nessuna risposta"} in ${data.durationMs} ms ${data.response}`,
-            },
-      );
-    } catch {
-      setTestResult({ ok: false, text: "Test non riuscito: controlla la connessione." });
-    } finally {
-      setTesting(false);
     }
   }
 
@@ -294,60 +246,22 @@ function DeliveryFilterSection({
           title="Webhook di questa lista"
           description="Si configura solo qui, per lista: nessun default globale né override per ricerca."
         >
-          <div className="grid gap-4">
-            <Field label="URL del webhook">
-              <Input
-                type="text"
-                placeholder="https://crm.tuodominio.com/api/webhooks/lead-scraper"
-                className="font-mono text-[13px]"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Shared secret"
-              hint={initialHasWebhookSecret ? "Già impostato: lascia vuoto per non cambiarlo." : undefined}
-            >
-              <Input
-                type="password"
-                autoComplete="off"
-                placeholder={initialHasWebhookSecret ? "••••••••" : "Shared secret"}
-                value={webhookSecret}
-                onChange={(e) => setWebhookSecret(e.target.value)}
-              />
-            </Field>
-            <div className="grid justify-items-start gap-2">
-              <Button variant="outline" size="sm" loading={testing} disabled={!webhookUrl} onClick={testWebhook}>
-                Invia evento di prova
-              </Button>
-              {testResult && (
-                <p
-                  role="status"
-                  className={cn("break-all text-xs", testResult.ok ? "text-success-fg" : "text-destructive-fg")}
-                >
-                  {testResult.text}
-                </p>
-              )}
-            </div>
-            <div>
-              <div className="text-[13px] font-medium">Campi da inviare nel payload</div>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {outboundFields.length === 0 ? "Nessuno selezionato: viene inviato il payload completo." : `${outboundFields.length} selezionati.`}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {FIXED_PLACE_FIELDS.map((f) => (
-                  <ChipToggle key={f.key} active={outboundFields.includes(f.key)} onClick={() => toggleOutboundField(f.key)}>
-                    {f.label}
-                  </ChipToggle>
-                ))}
-                {attributes.map((a) => (
-                  <ChipToggle key={a.key} active={outboundFields.includes(a.key)} onClick={() => toggleOutboundField(a.key)}>
-                    {a.name}
-                  </ChipToggle>
-                ))}
-              </div>
-            </div>
-          </div>
+          <WebhookFields
+            value={{ url: webhookUrl, secret: webhookSecret, outboundFields }}
+            onChange={(next) => {
+              setWebhookUrl(next.url);
+              setWebhookSecret(next.secret);
+              setOutboundFields(next.outboundFields);
+            }}
+            fields={[
+              ...FIXED_PLACE_FIELDS,
+              ...attributes.map((a) => ({ key: a.key, label: a.name })),
+              // Campi AI scelti in creazione: la lista li crea solo alla prima esecuzione.
+              ...AI_FIELDS.filter((f) => outboundFields.includes(f.key) && !attributes.some((a) => a.key === f.key)),
+            ]}
+            testUrl={`/api/lists/${listId}/webhook-test`}
+            hasSecret={initialHasWebhookSecret}
+          />
         </Block>
       </div>
 
