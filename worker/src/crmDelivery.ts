@@ -5,6 +5,7 @@ import {
   normalizeName, placeRecordId, TwentyClient, TwentyError, verifiedCompany,
   type CompanyEvidence, type LeadDetails, type TwentyWebhook,
 } from "./twenty";
+import { evidenceFromPlace, parseAddress } from "./crmEvidence";
 import { buildAttributes } from "./webhookPayload";
 import type { WebsiteCheckResult } from "./websiteCheck";
 
@@ -67,7 +68,9 @@ function websiteEvidence(place: Place, checked: WebsiteCheckResult | null): Comp
 
 export async function registerCrmDelivery(db: PrismaClient, place: Place, checked: WebsiteCheckResult | null) {
   if (!qualifiesForCrm(place)) return;
-  const evidence = websiteEvidence(place, checked);
+  const verified = websiteEvidence(place, checked);
+  // Il nome confermato dal sito ha la precedenza; indirizzo e città arrivano sempre da Google.
+  const evidence = verified ? { ...parseAddress(place.address), ...verified } : evidenceFromPlace(place);
   await db.$transaction([
     db.crmDelivery.upsert({
       where: { placeId: place.id },
@@ -76,7 +79,7 @@ export async function registerCrmDelivery(db: PrismaClient, place: Place, checke
         placeId: place.id,
         status: evidence ? "pending" : "review",
         evidence: evidence ? { ...evidence } : undefined,
-        message: evidence ? null : "Conferma il nome dell’azienda e indica una fonte indipendente.",
+        message: evidence ? null : "Manca il telefono: completa e conferma a mano.",
       },
     }),
     db.place.update({ where: { id: place.id }, data: { crmScreeningPending: false } }),
