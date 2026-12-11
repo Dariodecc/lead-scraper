@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { encryptSecret, isSecretSet } from "@/lib/crypto";
 import { agentChoiceData } from "@/lib/agents";
+import { webhookUrlError } from "@/lib/webhookTarget";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -37,7 +38,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (typeof body.aiAgent === "string") Object.assign(data, agentChoiceData(body.aiAgent));
 
   // Webhook in uscita — solo a livello di Lista.
-  if (body.outboundWebhookUrl !== undefined) data.outboundWebhookUrl = body.outboundWebhookUrl || null;
+  if (body.outboundWebhookUrl !== undefined) {
+    const url = body.outboundWebhookUrl || null;
+    // Si controlla solo un URL nuovo: un destinatario momentaneamente giù non blocca le altre modifiche.
+    const current = await db.list.findUnique({ where: { id }, select: { outboundWebhookUrl: true } });
+    if (url && url !== current?.outboundWebhookUrl) {
+      const error = await webhookUrlError(url);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+    }
+    data.outboundWebhookUrl = url;
+  }
   if (typeof body.outboundWebhookSecret === "string" && body.outboundWebhookSecret.length > 0) {
     data.outboundWebhookSecretEncrypted = encryptSecret(body.outboundWebhookSecret);
   }

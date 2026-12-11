@@ -65,3 +65,9 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Webhook e rete interna
+
+Gli URL dei webhook non possono puntare a localhost o a reti private, e i redirect non vengono
+seguiti. Per provare in locale con un destinatario su localhost impostare `ALLOW_INTERNAL_WEBHOOKS=1`
+(mai sul server).

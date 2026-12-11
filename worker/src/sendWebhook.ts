@@ -1,13 +1,14 @@
-/** POST di un payload al webhook di una lista. Lancia se la risposta non è 2xx. */
+import { postWebhook } from "./lib/webhookTarget";
+
+/** POST di un payload al webhook di una lista. Lancia se la risposta non è 2xx (redirect compresi). */
 export async function sendWebhook(url: string, secret: string | null, payload: unknown): Promise<void> {
-  const res = await fetch(url, {
-    method: "POST",
+  const { status } = await postWebhook(url, {
     headers: {
       "Content-Type": "application/json",
       ...(secret ? { "X-Webhook-Secret": secret } : {}),
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30_000),
+    timeoutMs: 30_000,
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (status < 200 || status >= 300) throw new Error(`HTTP ${status}`);
 }
