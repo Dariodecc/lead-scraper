@@ -55,6 +55,8 @@ export interface WebsiteCheckResult {
   // solo se richiesto esplicitamente (analisi AI con vision attiva sulla lista) e solo se la
   // cattura riesce. UNA sola immagine per pagina, non una per sezione/scroll.
   screenshotBase64: string | null;
+  // Vero solo se la pagina è stata richiesta e non ha risposto (non se è il nostro browser a non partire).
+  loadFailed?: boolean;
 }
 
 const MAX_PAGE_TEXT_CHARS = 4000;
@@ -156,7 +158,7 @@ export async function checkWebsiteStatus(
     };
   } catch (err) {
     console.error(`checkWebsiteStatus: errore caricando ${url}:`, err);
-    return failed;
+    return { ...failed, loadFailed: true };
   } finally {
     await page.close();
   }

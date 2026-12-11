@@ -5,7 +5,7 @@ import type { CompanyEvidence } from "./twenty";
 // usato come sito, farebbe sembrare aziende diverse la stessa nel CRM.
 const SHARED_HOSTS = /(^|\.)(facebook|instagram|linktr\.ee|wa\.me|whatsapp|google|business\.site|paginegialle|miodottore|doctolib)(\.|$)/i;
 
-function ownWebsite(value: string | null) {
+export function ownWebsite(value: string | null) {
   if (!value || !URL.canParse(value)) return;
   const url = new URL(value);
   if ((url.protocol !== "https:" && url.protocol !== "http:") || SHARED_HOSTS.test(url.hostname)) return;
