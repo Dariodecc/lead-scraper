@@ -7,11 +7,29 @@ import {
 } from "./twenty";
 import { evidenceFromPlace, parseAddress } from "./crmEvidence";
 import { buildAttributes } from "./webhookPayload";
+import { AI_SCORE_ATTR_KEY } from "./aiAnalysis";
 import type { WebsiteCheckResult } from "./websiteCheck";
 
 const MAX_ATTEMPTS = 5;
 const POLL_MS = 5000;
 const LEASE_MS = 180_000;
+// Finché una ricerca sta ancora analizzando risultati della stessa lista, gli invii aspettano:
+// così il gruppo intero parte dal punteggio più alto. Oltre questo limite si invia comunque.
+const HOLD_MAX_MS = 30 * 60_000;
+const CANDIDATES = 500;
+
+export interface QueuedDelivery { placeId: string; dueAt: Date; score: number | null }
+
+/** Il prossimo invio: punteggio AI più alto, a parità il più vecchio. Senza punteggio va in fondo. */
+export function pickNextDelivery(queue: QueuedDelivery[]) {
+  return [...queue].sort((a, b) =>
+    (b.score ?? -1) - (a.score ?? -1) || a.dueAt.getTime() - b.dueAt.getTime())[0];
+}
+
+const scoreOf = (values: { value: unknown }[]) => {
+  const n = Number(values[0]?.value);
+  return values.length && Number.isFinite(n) ? n : null;
+};
 
 function config() {
   const { TWENTY_BASE_URL, TWENTY_API_KEY, TWENTY_SYNC_START_AT, TWENTY_WORKFLOW_URL, TWENTY_WORKFLOW_PASSWORD } = process.env;
@@ -206,12 +224,27 @@ export function startCrmDeliveryWorker(db: PrismaClient) {
 
   async function processNext(client: TwentyClient, webhook: TwentyWebhook) {
     const now = new Date();
+    const screening = { crmScreeningPending: true, updatedAt: { gt: new Date(now.getTime() - HOLD_MAX_MS) } };
     const eligible = {
       status: { in: ["pending", "processing"] },
       dueAt: { lte: now },
       place: { list: { outboundWebhookUrl: webhook.url.href } },
+      OR: [
+        { place: { list: { places: { none: screening } } } },
+        { dueAt: { lte: new Date(now.getTime() - HOLD_MAX_MS) } },
+      ],
     } satisfies Prisma.CrmDeliveryWhereInput;
-    const next = await db.crmDelivery.findFirst({ where: eligible, orderBy: { dueAt: "asc" } });
+    const queue = await db.crmDelivery.findMany({
+      where: eligible,
+      orderBy: { dueAt: "asc" },
+      take: CANDIDATES,
+      select: {
+        placeId: true,
+        dueAt: true,
+        place: { select: { customValues: { where: { listAttribute: { key: AI_SCORE_ATTR_KEY } }, select: { value: true } } } },
+      },
+    });
+    const next = pickNextDelivery(queue.map((d) => ({ placeId: d.placeId, dueAt: d.dueAt, score: scoreOf(d.place.customValues) })));
     if (!next) return;
 
     const token = randomUUID();
