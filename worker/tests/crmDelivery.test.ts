@@ -1,7 +1,7 @@
 import { deepEqual, equal } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { PrismaClient } from "@prisma/client";
-import { deliverCrmRecord, forwardsToCrm, qualifiesForCrm } from "../src/crmDelivery";
+import { deliverCrmRecord, forwardsToCrm, pickNextDelivery, qualifiesForCrm } from "../src/crmDelivery";
 import { placeRecordId, TwentyClient, type Company, type CompanyEvidence } from "../src/twenty";
 
 const evidence: CompanyEvidence = {
@@ -178,4 +178,18 @@ test("la lista deve puntare esattamente al webhook MDNT", () => {
   equal(forwardsToCrm(null, webhook.url.href), false);
   equal(forwardsToCrm("https://automation.example/webhook", webhook.url.href), false);
   equal(forwardsToCrm(webhook.url.href, webhook.url.href), true);
+});
+
+test("invia prima il punteggio più alto, a parità il più vecchio, senza punteggio per ultimo", () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 14, 9, minutes));
+  const queue = [
+    { placeId: "senza", dueAt: at(0), score: null },
+    { placeId: "basso", dueAt: at(1), score: 40 },
+    { placeId: "alto-nuovo", dueAt: at(5), score: 85 },
+    { placeId: "alto-vecchio", dueAt: at(2), score: 85 },
+  ];
+  equal(pickNextDelivery(queue)?.placeId, "alto-vecchio");
+  equal(pickNextDelivery(queue.filter((d) => d.score !== 85))?.placeId, "basso");
+  equal(pickNextDelivery([queue[0]])?.placeId, "senza");
+  equal(pickNextDelivery([]), undefined);
 });
